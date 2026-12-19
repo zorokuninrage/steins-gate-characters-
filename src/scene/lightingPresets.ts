@@ -1,5 +1,5 @@
 // Studio / Lab Lighting Presets for the Future Gadget Lab Cast Showcase
-// Keeps night scenes luminous slate-blue (never flat black) and uses NeutralToneMapping.
+// Keeps night scenes luminous slate-blue (never flat black) and uses ACESFilmicToneMapping.
 import type { SiteLight } from "../kit/paint";
 import type { V3 } from "../kit/skeleton";
 

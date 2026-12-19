@@ -7,10 +7,9 @@
 import * as THREE from "three";
 import { DIM, solvePose, type Joints, type Pose3, type V3 } from "./skeleton";
 import {
-  HAND_INK,
   applySiteLight,
   paintMat,
-  faceShaderMat,
+  faceMat,
   inkMat,
   faceTex,
   clothesTex,
@@ -23,6 +22,13 @@ import {
 import { makeHat, makeHair, type Hat, type Hair } from "./hats";
 import { makeHeldProp } from "./props";
 import { resolveClothVertexCollisions, sampleChainSway, type LegCapsule } from "./clothPhysics";
+import {
+  buildGlovedHand,
+  computeGlovedHandPlacement,
+  inferHandPose,
+  resolveGloveStyle,
+  type GloveStyle,
+} from "./hands";
 
 export interface Style3 {
   skin: string;
@@ -72,6 +78,8 @@ export interface Style3 {
   chestRibbon?: { color: string; length?: number };
   /** Optional 3D painted upper-arm rolled jacket sleeves with cuffs (Kurisu's anime tan blazer sleeves) */
   upperSleeve?: { color: string; cuffColor?: string; coverage?: number };
+  /** Tailored outfit-matched 5-finger gloves (automatically inferred from outfit if omitted). */
+  glove?: GloveStyle;
   legColor?: string;
   /** Render a thin BackSide plum ink outline around light/white sock legs (e.g. Faris & Luka #EAE5DC). */
   legOutline?: boolean;
@@ -417,7 +425,11 @@ function setSolidCastShadow(obj: THREE.Object3D): void {
     const mesh = child as THREE.Mesh;
     if (!mesh.isMesh) return;
     const mat = mesh.material as THREE.Material | undefined;
-    mesh.castShadow = mat ? mat.side !== THREE.BackSide : true;
+    const isOutlineOrUnlit = Boolean(
+      mat && (mat.side === THREE.BackSide || mat instanceof THREE.MeshBasicMaterial)
+    );
+    mesh.castShadow = !isOutlineOrUnlit;
+    mesh.receiveShadow = !isOutlineOrUnlit;
   });
 }
 
@@ -434,6 +446,7 @@ function stroke(
   trash.push(geo);
   const tube = new THREE.Mesh(geo, mat);
   tube.castShadow = castShadow;
+  tube.receiveShadow = castShadow;
   g.add(tube);
   const ball = once("ball", () => new THREE.SphereGeometry(1, 10, 8));
   for (const p of [pts[0], pts[pts.length - 1]]) {
@@ -441,6 +454,7 @@ function stroke(
     m.position.copy(p);
     m.scale.setScalar(radius);
     m.castShadow = castShadow;
+    m.receiveShadow = castShadow;
     g.add(m);
   }
 }
@@ -455,9 +469,11 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
   const belly = sty.belly ?? 0;
   const jt = solvePose(pose, toCam0, bodyW + belly * 0.25, sty.headScale);
   const seed = seedOf(sty);
-  const ink = once("ink", () => inkMat(INK));
+  const limbInkMat = once("limbInk", () =>
+    paintMat({ color: INK, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.08 })
+  );
   const inkInner = once("inkB", () => inkMat(INK, THREE.BackSide));
-  const handMat = once("hand", () => inkMat(HAND_INK));
+  const gloveStyle = resolveGloveStyle(sty);
   const isLightHex = (hex?: string) => {
     if (!hex || !hex.startsWith("#") || hex.length < 7) return false;
     const c = parseInt(hex.slice(1, 7), 16);
@@ -465,21 +481,17 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     return lum > 0.62;
   };
   const outlinedLegs = Boolean(sty.legOutline || isLightHex(sty.legColor));
-  let legMat: THREE.Material;
-  if (outlinedLegs && sty.legColor) {
-    const litLegMat = paintMat({
-      color: sty.legColor,
-      shade: [0.78, 0.74, 0.85],
-      bright: 0.03,
-      rim: sty.rimLight ?? 0.08,
-      paint: 0.32,
-      light: env.light,
-    });
-    trash.push(litLegMat);
-    legMat = litLegMat;
-  } else {
-    legMat = sty.legColor ? once(`leg|${sty.legColor}`, () => inkMat(sty.legColor!)) : ink;
-  }
+  const legMat: THREE.Material = sty.legColor
+    ? once(`leg|${sty.legColor}`, () =>
+        paintMat({
+          color: sty.legColor!,
+          roughness: 0.94,
+          metalness: 0.0,
+          envMapIntensity: 0.08,
+          light: env.light,
+        })
+      )
+    : limbInkMat;
   const limbR = M.stroke * (sty.limbScale ?? 1);
   const sway = pose.clothSway;
   const bg = trash as THREE.BufferGeometry[];
@@ -488,10 +500,9 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
   const clothesMap = once(`clothesTex|${JSON.stringify(sty.clothes)}`, () => clothesTex(sty.clothes, M.spineLen));
   const clothesMat = paintMat({
     map: clothesMap,
-    shade: [0.68, 0.62, 0.8],
-    bright: 0.055,
-    rim: sty.rimLight ?? 0.13,
-    paint: 0.55,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.12,
     light: env.light,
   });
   trash.push(clothesMat);
@@ -500,8 +511,10 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
   trash.push(gT, gTh);
   const torsoMesh = new THREE.Mesh(gT, clothesMat);
   torsoMesh.castShadow = true;
+  torsoMesh.receiveShadow = true;
   const torsoInk = new THREE.Mesh(gTh, inkInner);
   torsoInk.castShadow = false;
+  torsoInk.receiveShadow = false;
   g.add(torsoMesh, torsoInk);
 
   // --- Optional 3D physics-swinging red necktie (Kurisu Makise) ---
@@ -515,26 +528,27 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
 
     const tieMat = paintMat({
       color: tie.color,
-      shade: [0.64, 0.54, 0.68],
-      bright: 0.06,
-      rim: 0.14,
-      paint: 0.55,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
       side: THREE.DoubleSide,
     });
     trash.push(tieMat);
 
     const knotGeo = new THREE.SphereGeometry(0.044, 12, 10);
-    const knotInkGeo = new THREE.SphereGeometry(0.062, 12, 10);
+    const knotInkGeo = new THREE.SphereGeometry(0.06, 12, 10);
     trash.push(knotGeo, knotInkGeo);
     const knotM = new THREE.Mesh(knotGeo, tieMat);
     knotM.scale.set(1.1, 0.88, 0.72);
     knotM.position.copy(anchor);
     knotM.castShadow = true;
+    knotM.receiveShadow = true;
     const knotI = new THREE.Mesh(knotInkGeo, inkInner);
     knotI.scale.copy(knotM.scale);
     knotI.position.copy(anchor);
     knotI.castShadow = false;
+    knotI.receiveShadow = false;
     g.add(knotM, knotI);
 
     const makeTieBlade = (extra: number) => {
@@ -574,8 +588,10 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const inkDbl = once("inkD", () => inkMat(INK, THREE.DoubleSide));
     const tieBladeM = new THREE.Mesh(makeTieBlade(0), tieMat);
     tieBladeM.castShadow = true;
-    const tieBladeI = new THREE.Mesh(makeTieBlade(0.018), inkDbl);
+    tieBladeM.receiveShadow = true;
+    const tieBladeI = new THREE.Mesh(makeTieBlade(0.016), inkDbl);
     tieBladeI.castShadow = false;
+    tieBladeI.receiveShadow = false;
     g.add(tieBladeM, tieBladeI);
   }
 
@@ -588,10 +604,9 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const anchor = mr.p.clone().addScaledVector(mr.e1, chestR);
     const rbMat = paintMat({
       color: rb.color,
-      shade: [0.58, 0.62, 0.82],
-      bright: 0.05,
-      rim: 0.14,
-      paint: 0.55,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
       side: THREE.DoubleSide,
     });
@@ -605,9 +620,11 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const knot = new THREE.Mesh(sphere, rbMat);
     knot.scale.set(0.03, 0.028, 0.024);
     knot.castShadow = true;
+    knot.receiveShadow = true;
     const knotI = new THREE.Mesh(sphere, inkInner);
     knotI.scale.set(0.048, 0.046, 0.042);
     knotI.castShadow = false;
+    knotI.receiveShadow = false;
     bowGrp.add(knot, knotI);
     for (const sg of [-1, 1]) {
       const lp = new THREE.Mesh(sphere, rbMat);
@@ -615,11 +632,13 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
       lp.position.set(sg * 0.065, 0.006, 0);
       lp.rotation.z = -sg * 0.18;
       lp.castShadow = true;
+      lp.receiveShadow = true;
       const lpI = new THREE.Mesh(sphere, inkInner);
       lpI.scale.set(0.088, 0.058, 0.04);
       lpI.position.copy(lp.position);
       lpI.rotation.copy(lp.rotation);
       lpI.castShadow = false;
+      lpI.receiveShadow = false;
       bowGrp.add(lp, lpI);
     }
     g.add(bowGrp);
@@ -661,12 +680,16 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const inkDbl = once("inkD", () => inkMat(INK, THREE.DoubleSide));
     const tailL = new THREE.Mesh(makeTail(-1, 0), rbMat);
     tailL.castShadow = true;
+    tailL.receiveShadow = true;
     const tailLI = new THREE.Mesh(makeTail(-1, 0.014), inkDbl);
     tailLI.castShadow = false;
+    tailLI.receiveShadow = false;
     const tailR = new THREE.Mesh(makeTail(1, 0), rbMat);
     tailR.castShadow = true;
+    tailR.receiveShadow = true;
     const tailRI = new THREE.Mesh(makeTail(1, 0.014), inkDbl);
     tailRI.castShadow = false;
+    tailRI.receiveShadow = false;
     g.add(tailL, tailLI, tailR, tailRI);
   }
 
@@ -699,8 +722,8 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
   };
   const armPtsR = clearArmCurveFromHead(curveJ(jt.shoulderR, jt.elbowR, jt.handR), 1);
   const armPtsL = clearArmCurveFromHead(curveJ(jt.shoulderL, jt.elbowL, jt.handL), -1);
-  stroke(g, bg, armPtsR, limbR, ink);
-  stroke(g, bg, armPtsL, limbR, ink);
+  stroke(g, bg, armPtsR, limbR, limbInkMat, true);
+  stroke(g, bg, armPtsL, limbR, limbInkMat, true);
 
   // Tailored 3D painted sleeves (Okabe's long white lab-coat sleeves, Kurisu's rolled tan blazer sleeves, Mayuri's short dress sleeves, Daru's short overshirt sleeves)
   if (sty.upperSleeve) {
@@ -709,18 +732,16 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const isLong = cov >= 0.78;
     const sleeveMat = paintMat({
       color: sl.color,
-      shade: [0.72, 0.7, 0.84],
-      bright: 0.05,
-      rim: sty.rimLight ?? 0.14,
-      paint: 0.55,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
     });
     const cuffMat = paintMat({
       color: sl.cuffColor ?? sl.color,
-      shade: [0.66, 0.64, 0.78],
-      bright: 0.05,
-      rim: sty.rimLight ?? 0.12,
-      paint: 0.5,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
     });
     trash.push(sleeveMat, cuffMat);
@@ -758,8 +779,10 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
       };
       const slMesh = new THREE.Mesh(makeTaperedSleeve(0), sleeveMat);
       slMesh.castShadow = true;
-      const slInk = new THREE.Mesh(makeTaperedSleeve(0.024), inkInner);
+      slMesh.receiveShadow = true;
+      const slInk = new THREE.Mesh(makeTaperedSleeve(0.022), inkInner);
       slInk.castShadow = false;
+      slInk.receiveShadow = false;
       g.add(slMesh, slInk);
 
       // Rounded shoulder cap blends sleeve cleanly into the coat/dress shoulder
@@ -767,10 +790,12 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
       shCap.position.copy(slPts[0]);
       shCap.scale.setScalar(sleeveR * 1.06);
       shCap.castShadow = true;
+      shCap.receiveShadow = true;
       const shCapInk = new THREE.Mesh(capBall, inkInner);
       shCapInk.position.copy(slPts[0]);
-      shCapInk.scale.setScalar(sleeveR * 1.06 + 0.024);
+      shCapInk.scale.setScalar(sleeveR * 1.06 + 0.022);
       shCapInk.castShadow = false;
+      shCapInk.receiveShadow = false;
       g.add(shCap, shCapInk);
 
       // Tailored cuff ring at sleeve end
@@ -779,12 +804,14 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
       const cuffCurve = new THREE.CatmullRomCurve3([pPrev.clone().lerp(pEnd, isLong ? 0.3 : 0.45), pEnd], false, "centripetal");
       const cuffR = sleeveR * (isLong ? 0.94 : 1.14);
       const cuffGeo = new THREE.TubeGeometry(cuffCurve, 4, cuffR, 10, false);
-      const cuffInkGeo = new THREE.TubeGeometry(cuffCurve, 4, cuffR + 0.022, 10, false);
+      const cuffInkGeo = new THREE.TubeGeometry(cuffCurve, 4, cuffR + 0.02, 10, false);
       trash.push(cuffGeo, cuffInkGeo);
       const cuffMesh = new THREE.Mesh(cuffGeo, cuffMat);
       cuffMesh.castShadow = true;
+      cuffMesh.receiveShadow = true;
       const cuffInkMesh = new THREE.Mesh(cuffInkGeo, inkInner);
       cuffInkMesh.castShadow = false;
+      cuffInkMesh.receiveShadow = false;
       g.add(cuffMesh, cuffInkMesh);
     }
   }
@@ -801,10 +828,9 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
   if (sty.shoeColor) {
     const shoeMat = paintMat({
       color: sty.shoeColor,
-      shade: [0.64, 0.6, 0.74],
-      bright: 0.06,
-      rim: sty.rimLight ?? 0.14,
-      paint: 0.5,
+      roughness: 0.58,
+      metalness: 0.2,
+      envMapIntensity: 0.25,
       light: env.light,
     });
     trash.push(shoeMat);
@@ -816,12 +842,14 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
       const footCurve = new THREE.CatmullRomCurve3(footPts, false, "centripetal");
       const shoeR = limbR * 1.24;
       const shoeGeo = new THREE.TubeGeometry(footCurve, 8, shoeR, 10, false);
-      const shoeInkGeo = new THREE.TubeGeometry(footCurve, 8, shoeR + 0.024, 10, false);
+      const shoeInkGeo = new THREE.TubeGeometry(footCurve, 8, shoeR + 0.022, 10, false);
       trash.push(shoeGeo, shoeInkGeo);
       const shoeMesh = new THREE.Mesh(shoeGeo, shoeMat);
       shoeMesh.castShadow = true;
+      shoeMesh.receiveShadow = true;
       const shoeInkMesh = new THREE.Mesh(shoeInkGeo, inkInner);
       shoeInkMesh.castShadow = false;
+      shoeInkMesh.receiveShadow = false;
       g.add(shoeMesh, shoeInkMesh);
       const ball = once("ball", () => new THREE.SphereGeometry(1, 10, 8));
       for (const p of footPts) {
@@ -829,59 +857,99 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
         m.position.copy(p);
         m.scale.setScalar(shoeR);
         m.castShadow = true;
+        m.receiveShadow = true;
         const mo = new THREE.Mesh(ball, inkInner);
         mo.position.copy(p);
-        mo.scale.setScalar(shoeR + 0.024);
+        mo.scale.setScalar(shoeR + 0.022);
         mo.castShadow = false;
+        mo.receiveShadow = false;
         g.add(m, mo);
       }
       if (sty.bootCuff && sty.bootCuff > 0) {
         const cuffTop = ank.clone().lerp(knee, Math.min(0.45, sty.bootCuff));
         const cuffCurve = new THREE.CatmullRomCurve3([ank, cuffTop], false, "centripetal");
         const cuffGeo = new THREE.TubeGeometry(cuffCurve, 6, shoeR * 0.96, 10, false);
-        const cuffInkGeo = new THREE.TubeGeometry(cuffCurve, 6, shoeR * 0.96 + 0.024, 10, false);
+        const cuffInkGeo = new THREE.TubeGeometry(cuffCurve, 6, shoeR * 0.96 + 0.022, 10, false);
         trash.push(cuffGeo, cuffInkGeo);
         const bcMesh = new THREE.Mesh(cuffGeo, shoeMat);
         bcMesh.castShadow = true;
+        bcMesh.receiveShadow = true;
         const bcInkMesh = new THREE.Mesh(cuffInkGeo, inkInner);
         bcInkMesh.castShadow = false;
+        bcInkMesh.receiveShadow = false;
         g.add(bcMesh, bcInkMesh);
       }
     }
   } else {
-    stroke(g, bg, [jt.ankleR, jt.toeR], limbR * 1.15, ink, true);
-    stroke(g, bg, [jt.ankleL, jt.toeL], limbR * 1.15, ink, true);
-  }
-
-  const ballFine = once("ballF", () => new THREE.SphereGeometry(1, 20, 14));
-  const handR = M.hand * (0.65 + 0.35 * (sty.limbScale ?? 1));
-  for (const p of [jt.handR, jt.handL]) {
-    const m = new THREE.Mesh(ballFine, handMat);
-    m.position.copy(p);
-    m.scale.setScalar(handR);
-    m.castShadow = true;
-    g.add(m);
+    stroke(g, bg, [jt.ankleR, jt.toeR], limbR * 1.15, limbInkMat, true);
+    stroke(g, bg, [jt.ankleL, jt.toeL], limbR * 1.15, limbInkMat, true);
   }
 
   // --- Optional held prop aligned along forearm direction (jt.hand - jt.elbow) with wrist-local yaw/pitch/tilt ---
+  let propQuat: THREE.Quaternion | undefined;
   if (pose.heldProp) {
     const prop = makeHeldProp(pose.heldProp.kind, env.light, Boolean(pose.heldProp.closed));
     const isRight = pose.heldProp.hand === "R";
     const handPos = isRight ? jt.handR : jt.handL;
     const elbowPos = isRight ? jt.elbowR : jt.elbowL;
     prop.position.copy(handPos);
-    prop.quaternion.copy(
-      computeForearmPropQuaternion(
-        elbowPos,
-        handPos,
-        jt.front,
-        pose.heldProp.yaw ?? 0,
-        pose.heldProp.pitch ?? 0,
-        pose.heldProp.tilt ?? 0
-      )
+    propQuat = computeForearmPropQuaternion(
+      elbowPos,
+      handPos,
+      jt.front,
+      pose.heldProp.yaw ?? 0,
+      pose.heldProp.pitch ?? 0,
+      pose.heldProp.tilt ?? 0
     );
+    prop.quaternion.copy(propQuat);
     setSolidCastShadow(prop);
     g.add(prop);
+  }
+
+  // --- Sculpted 5-finger outfit-matched gloved hands ---
+  const handScale = (M.hand * (0.65 + 0.35 * (sty.limbScale ?? 1))) / 0.08;
+  const propSide = pose.heldProp?.hand;
+  const twoHandGrip = Boolean(pose.heldProp && jt.handR.distanceTo(jt.handL) < 0.65);
+
+  for (const side of ["R", "L"] as const) {
+    const sideSign: 1 | -1 = side === "R" ? 1 : -1;
+    const shoulderPos = side === "R" ? jt.shoulderR : jt.shoulderL;
+    const elbowPos = side === "R" ? jt.elbowR : jt.elbowL;
+    const handPos = side === "R" ? jt.handR : jt.handL;
+    const otherHandPos = side === "R" ? jt.handL : jt.handR;
+    const holdingProp = propSide === side;
+    const nearPropHand = Boolean(twoHandGrip && propSide && propSide !== side);
+    const handPose = inferHandPose({
+      side,
+      holdingProp,
+      nearPropHand,
+      handPoseHint: side === "R" ? pose.handPoseR : pose.handPoseL,
+    });
+    const placement = computeGlovedHandPlacement({
+      sideSign,
+      shoulder: shoulderPos,
+      elbow: elbowPos,
+      hand: handPos,
+      front: jt.front,
+      right: jt.right,
+      handScale,
+      handPose,
+      heldPropKind: holdingProp ? pose.heldProp?.kind : undefined,
+      heldPropQuat: holdingProp ? propQuat : undefined,
+      otherHandPos,
+    });
+    const gloveGrp = buildGlovedHand({
+      sideSign,
+      handPose,
+      glove: gloveStyle,
+      handScale,
+      light: env.light,
+      trash,
+      sharedInkMat: inkInner,
+    });
+    gloveGrp.position.copy(placement.position);
+    gloveGrp.quaternion.copy(placement.quaternion);
+    g.add(gloveGrp);
   }
 
   // Build leg collision capsules so coats & dresses NEVER clip legs (even during deep Sit/Kneel/Crouch bends)
@@ -1219,27 +1287,24 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
 
     const tailMat = paintMat({
       map: coatMap,
-      shade: [0.76, 0.74, 0.86],
-      bright: 0.05,
-      rim: 0.14,
-      paint: 0.6,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
     });
     const liningMat = paintMat({
       color: fa.lining ?? fa.color,
-      shade: [0.68, 0.66, 0.8],
-      bright: 0.02,
-      rim: 0.04,
-      paint: 0.6,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
       side: THREE.BackSide,
     });
     const rimMat = paintMat({
       color: fa.color,
-      shade: [0.72, 0.7, 0.82],
-      bright: 0.04,
-      rim: 0.1,
-      paint: 0.5,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
       side: THREE.DoubleSide,
     });
@@ -1247,14 +1312,18 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const gf = makeSeamlessCoat(0);
     const coatOuterMesh = new THREE.Mesh(gf, tailMat);
     coatOuterMesh.castShadow = true;
+    coatOuterMesh.receiveShadow = true;
     const coatLiningMesh = new THREE.Mesh(gf, liningMat);
     coatLiningMesh.castShadow = false;
-    const coatInkMesh = new THREE.Mesh(makeSeamlessCoat(0.03), inkInner);
+    coatLiningMesh.receiveShadow = true;
+    const coatInkMesh = new THREE.Mesh(makeSeamlessCoat(0.028), inkInner);
     coatInkMesh.castShadow = false;
+    coatInkMesh.receiveShadow = false;
     g.add(coatOuterMesh, coatLiningMesh, coatInkMesh);
     if (coatRimGeo) {
       const rimMesh = new THREE.Mesh(coatRimGeo, rimMat);
       rimMesh.castShadow = true;
+      rimMesh.receiveShadow = true;
       g.add(rimMesh);
     }
   }
@@ -1615,18 +1684,19 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
 
     const skMat = paintMat({
       map: skirtTex,
-      shade: [0.68, 0.72, 0.88],
-      bright: 0.05,
-      rim: 0.14,
-      paint: 0.55,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       light: env.light,
       side: THREE.DoubleSide,
     });
     trash.push(skMat);
     const dressMesh = new THREE.Mesh(makeSeamlessDress(0), skMat);
     dressMesh.castShadow = true;
-    const dressInkMesh = new THREE.Mesh(makeSeamlessDress(0.03), inkInner);
+    dressMesh.receiveShadow = true;
+    const dressInkMesh = new THREE.Mesh(makeSeamlessDress(0.028), inkInner);
     dressInkMesh.castShadow = false;
+    dressInkMesh.receiveShadow = false;
     g.add(dressMesh, dressInkMesh);
   }
 
@@ -1643,10 +1713,9 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
 
   const skinMat = paintMat({
     color: sty.skin,
-    shade: sty.skinShade,
-    bright: 0.014,
-    rim: sty.rimLight ?? 0.0,
-    paint: 0.28,
+    roughness: 0.95,
+    metalness: 0.0,
+    envMapIntensity: 0.08,
     light: env.light,
   });
   trash.push(skinMat);
@@ -1660,7 +1729,7 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     const neckRBot = Math.min(0.24, 0.175 * (0.65 + 0.35 * bodyW));
     const neckRTop = neckRBot * 0.78;
     const neckGeo = new THREE.CylinderGeometry(neckRTop, neckRBot, neckLen, 16, 1, false);
-    const neckInkGeo = new THREE.CylinderGeometry(neckRTop + 0.036, neckRBot + 0.036, neckLen + 0.01, 16, 1, true);
+    const neckInkGeo = new THREE.CylinderGeometry(neckRTop + 0.028, neckRBot + 0.028, neckLen + 0.01, 16, 1, true);
     trash.push(neckGeo, neckInkGeo);
     const neckQuat = new THREE.Quaternion().setFromUnitVectors(_worldUp, neckDir.normalize());
     const neckMid = neckBot.clone().lerp(neckTop, 0.5);
@@ -1669,33 +1738,38 @@ export function buildCharacter(pose: Pose3, sty: Style3, env: Env): THREE.Group 
     neckMesh.position.copy(neckMid);
     neckMesh.quaternion.copy(neckQuat);
     neckMesh.castShadow = true;
+    neckMesh.receiveShadow = true;
 
     const neckInkMesh = new THREE.Mesh(neckInkGeo, inkInner);
     neckInkMesh.position.copy(neckMid);
     neckInkMesh.quaternion.copy(neckQuat);
     neckInkMesh.castShadow = false;
+    neckInkMesh.receiveShadow = false;
     g.add(neckMesh, neckInkMesh);
   }
 
   const skinMesh = new THREE.Mesh(once(`gSkin5|${seed}|${cheekFull}`, () => skinGeo(seed, cheekFull, 0)), skinMat);
   skinMesh.castShadow = true;
+  skinMesh.receiveShadow = true;
   const skinInkMesh = new THREE.Mesh(
-    once(`gSkinInk5|${seed}|${cheekFull}`, () => skinGeo(seed, cheekFull, 0.044)),
+    once(`gSkinInk6|${seed}|${cheekFull}`, () => skinGeo(seed, cheekFull, 0.03)),
     inkInner
   );
   skinInkMesh.castShadow = false;
+  skinInkMesh.receiveShadow = false;
   head.add(skinMesh, skinInkMesh);
 
   const faceY = pose.head?.faceY ?? 0;
   const tex = faceTex(pose.face, 0, 0, 1, sty.skin, sty.mark);
   // Note: tex is cached in faceTexCache inside paint.ts — do NOT push tex into trash!
-  const faceMat = faceShaderMat(tex, env.light);
-  trash.push(faceMat);
+  const fMat = faceMat(tex);
+  trash.push(fMat);
   const faceGeo = once(`gFaceShell|${seed}|${cheekFull}|${Math.round(faceY * 100)}`, () =>
     faceShellGeo(seed, cheekFull, faceY)
   );
-  const faceMesh = new THREE.Mesh(faceGeo, faceMat);
+  const faceMesh = new THREE.Mesh(faceGeo, fMat);
   faceMesh.castShadow = false;
+  faceMesh.receiveShadow = true;
   head.add(faceMesh);
 
   // 3D sculpted hair & hats with live multi-link physics swing

@@ -208,7 +208,7 @@ export function CastViewport({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -236,7 +236,7 @@ export function CastViewport({
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = initialPreset.id === "night" ? 0.22 : 0.25;
     pmrem.dispose();
 
     const sunLight = new THREE.DirectionalLight(initialPreset.sunHex, initialPreset.sunIntensity);
@@ -439,7 +439,7 @@ export function CastViewport({
       hemiLight.color.set(preset.hemiSkyHex);
       hemiLight.groundColor.set(preset.hemiGroundHex);
       hemiLight.intensity = preset.hemiIntensity;
-      scene.environmentIntensity = preset.id === "night" ? 0.25 : 0.55;
+      scene.environmentIntensity = preset.id === "night" ? 0.22 : 0.25;
       stage.applyLighting(preset);
     };
 

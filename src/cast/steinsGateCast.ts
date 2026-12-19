@@ -152,6 +152,12 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#2F4578",
         coverage: 0.36,
       },
+      glove: {
+        color: "#9EC0F5",
+        cuffColor: "#2F4578",
+        trimColor: "#F7F3EA",
+        finish: "fabric",
+      },
       hair: {
         style: "bob",
         color: "#1F1A24",
@@ -218,6 +224,11 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#E4EAF2",
         coverage: 0.9,
       },
+      glove: {
+        color: "#F2F4F8",
+        cuffColor: "#D9E0EB",
+        finish: "fabric",
+      },
       hair: {
         style: "swept",
         color: "#1D2129",
@@ -279,6 +290,12 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#E0C5A2",
         coverage: 0.54,
       },
+      glove: {
+        color: "#523727",
+        cuffColor: "#C9A67F",
+        trimColor: "#CE2B36",
+        finish: "leather",
+      },
       swingTie: {
         color: "#CE2B36",
         length: 0.56,
@@ -339,6 +356,12 @@ export const CAST_LIST: CastMember[] = [
         color: "#EBE4CE",
         cuffColor: "#DFD7BF",
         coverage: 0.44,
+      },
+      glove: {
+        color: "#5D7342",
+        cuffColor: "#EBE4CE",
+        trimColor: "#DE9A43",
+        finish: "fabric",
       },
       hair: {
         style: "shortCap",
@@ -410,6 +433,12 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#FFFFFF",
         coverage: 0.34,
       },
+      glove: {
+        color: "#FAF7FA",
+        cuffColor: "#F472B6",
+        trimColor: "#231F2B",
+        finish: "fabric",
+      },
       hair: {
         style: "twinTails",
         color: "#F58EC2",
@@ -475,6 +504,12 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#E8E2D8",
         coverage: 0.72,
       },
+      glove: {
+        color: "#FAF8F4",
+        cuffColor: "#D62B2B",
+        trimColor: "#B81D24",
+        finish: "fabric",
+      },
       hair: {
         style: "lukaParted",
         color: "#1B1925",
@@ -535,6 +570,12 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#9E9176",
         coverage: 0.84,
       },
+      glove: {
+        color: "#36333D",
+        cuffColor: "#B8AB90",
+        trimColor: "#5E5444",
+        finish: "fabric",
+      },
       hair: {
         style: "moekaMessy",
         color: "#8C4234",
@@ -589,6 +630,12 @@ export const CAST_LIST: CastMember[] = [
         cuffColor: "#3E4454",
         coverage: 0.86,
       },
+      glove: {
+        color: "#2C303C",
+        cuffColor: "#3E4454",
+        trimColor: "#1E222B",
+        finish: "tactical",
+      },
       hat: {
         t: "tacticalVisor",
         color: "#2C303C",
@@ -639,6 +686,12 @@ export const CAST_LIST: CastMember[] = [
         color: "#4A5448",
         cuffColor: "#3D463B",
         coverage: 0.38,
+      },
+      glove: {
+        color: "#4A5448",
+        cuffColor: "#3D2B22",
+        trimColor: "#A89A82",
+        finish: "leather",
       },
       hair: {
         style: "buzz",
@@ -2026,6 +2079,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
         footL,
         handR: local(hips, turn, 0.78, 1.54 + bounce, 0.42),
         handL: local(hips, turn, -0.86, 1.24 - bounce, 0.38),
+        handPoseR: "grip",
+        handPoseL: "open",
         elbowPoleR: poleOutR,
         elbowPoleL: poleOutL,
         coat: 0.46,
@@ -2045,6 +2100,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
         footL,
         handR: local(hips, turn, 0.72, 1.44 + bounce, 0.32),
         handL: local(hips, turn, -0.72, 1.44 - bounce, 0.32),
+        handPoseR: "open",
+        handPoseL: "open",
         elbowPoleR: poleOutR,
         elbowPoleL: poleOutL,
         coat: 0.26,
@@ -2106,8 +2163,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
   }
 
   if (gesture === "point") {
-    const reachOut = isWide ? 0.82 : 0.64;
-    const reachFwd = isWide ? 0.74 : 0.84;
+    const reachOut = isWide ? 0.88 : 0.68;
+    const reachFwd = isWide ? 0.82 : 0.86;
     return {
       hips,
       turn,
@@ -2116,8 +2173,10 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
       head: { turn: turn - 0.06, tilt: -0.03 },
       footR,
       footL,
-      handR: local(hips, turn, reachOut, 1.06, reachFwd),
+      handR: local(hips, turn, reachOut, 0.96, reachFwd),
       handL: local(hips, turn, -armClear - 0.12, id === "okabe" ? 0.56 : 0.42, 0.16),
+      handPoseR: id === "rounder" ? "grip" : "point",
+      handPoseL: "relaxed",
       elbowPoleR: poleOutR,
       elbowPoleL: poleOutL,
       coat: id === "okabe" ? 0.34 : 0.14,
@@ -2179,6 +2238,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
       footL,
       handR: local(hips, turn, sx, 1.48, 0.32),
       handL: local(hips, turn, -sx, 1.48, 0.32),
+      handPoseR: id === "okabe" || id === "moeka" ? "grip" : "open",
+      handPoseL: "open",
       elbowPoleR: poleOutR,
       elbowPoleL: poleOutL,
       coat: 0.55,
@@ -2274,6 +2335,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
         footL,
         handR: local(hips, turn, 0.84, 1.44 + 0.03 * breath, 0.28),
         handL: local(hips, turn, -0.5, 0.44, 0.16),
+        handPoseR: "open",
+        handPoseL: "relaxed",
         elbowPoleR: poleOutR,
         coat: 0.18,
         clothSway,
@@ -2308,6 +2371,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
         footL,
         handR: local(hips, turn, 0.86, 1.46, 0.44),
         handL: local(hips, turn, -0.8, 0.42, 0.14),
+        handPoseR: "open",
+        handPoseL: "relaxed",
         elbowPoleR: poleOutR,
         elbowPoleL: poleOutL,
         clothSway,
@@ -2344,6 +2409,8 @@ export function buildCastPose(id: CharacterId, opts: CastPoseOptions): Pose3 {
         footL,
         handR: local(hips, turn, 0.56, 1.18 + 0.03 * breath, 0.42),
         handL: local(hips, turn, -0.58, 1.06 - 0.02 * breath, 0.4),
+        handPoseR: "paw",
+        handPoseL: "paw",
         elbowPoleR: poleOutR,
         elbowPoleL: poleOutL,
         coat: 0.2,

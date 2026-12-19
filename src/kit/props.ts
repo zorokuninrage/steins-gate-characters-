@@ -101,12 +101,12 @@ export function flipPhone(light: V3, closed = false): THREE.Object3D {
   if (hit) return hit.clone();
 
   const g = new THREE.Group();
-  const bodyMat = paintMat({ color: "#4D5566", shade: [0.55, 0.56, 0.72], bright: 0.08, rim: 0.18, sheen: 0.45, paint: 1, light });
-  const silverMat = paintMat({ color: "#CBD3DF", shade: [0.72, 0.74, 0.84], bright: 0.08, rim: 0.16, sheen: 0.4, paint: 1, light });
+  const bodyMat = paintMat({ color: "#4D5566", roughness: 0.58, metalness: 0.2, envMapIntensity: 0.25, light });
+  const silverMat = paintMat({ color: "#CBD3DF", roughness: 0.58, metalness: 0.2, envMapIntensity: 0.25, light });
+  const darkPartMat = paintMat({ color: "#282028", roughness: 0.58, metalness: 0.2, envMapIntensity: 0.25, light });
   const inner = inkMat(INK, THREE.BackSide);
-  const ink = inkMat(INK);
 
-  const addBox = (parent: THREE.Object3D, w: number, h: number, d: number, pos: V3, mat: THREE.Material, T = 0.022) => {
+  const addBox = (parent: THREE.Object3D, w: number, h: number, d: number, pos: V3, mat: THREE.Material, T = 0.02) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(...pos);
     const o = new THREE.Mesh(new THREE.BoxGeometry(w + T * 2, h + T * 2, d + T * 2), inner);
@@ -118,7 +118,12 @@ export function flipPhone(light: V3, closed = false): THREE.Object3D {
   addBox(g, 0.138, 0.235, 0.052, [0, 0.02, 0], bodyMat);
   const keypad = new THREE.Mesh(
     new THREE.PlaneGeometry(0.104, 0.165),
-    new THREE.MeshBasicMaterial({ map: getKeypadTex(), toneMapped: false })
+    new THREE.MeshStandardMaterial({
+      map: getKeypadTex(),
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.12,
+    })
   );
   keypad.position.set(0, 0.015, 0.028);
   g.add(keypad);
@@ -153,14 +158,14 @@ export function flipPhone(light: V3, closed = false): THREE.Object3D {
   outerSub.rotation.y = Math.PI;
   const camRing = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.012, 12).rotateX(Math.PI / 2), silverMat);
   camRing.position.set(0, 0.195, -0.023);
-  const camLens = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.014, 12).rotateX(Math.PI / 2), ink);
+  const camLens = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.014, 12).rotateX(Math.PI / 2), darkPartMat);
   camLens.position.set(0, 0.195, -0.024);
   lid.add(outerSub, camRing, camLens);
 
   // Stubby retro external antenna
-  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.115, 8), ink);
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.115, 8), darkPartMat);
   ant.position.set(0.05, 0.295, -0.008);
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), ink);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), darkPartMat);
   tip.position.set(0.05, 0.352, -0.008);
   lid.add(ant, tip);
 
@@ -176,10 +181,10 @@ export function notebook(light: V3): THREE.Object3D {
   if (hit) return hit.clone();
 
   const g = new THREE.Group();
-  const cover = paintMat({ color: "#8C3B32", shade: [0.64, 0.56, 0.66], bright: 0.05, rim: 0.12, paint: 1, light });
-  const pages = paintMat({ color: "#FAF4E6", shade: [0.85, 0.82, 0.88], light });
+  const cover = paintMat({ color: "#8C3B32", roughness: 0.9, metalness: 0.0, envMapIntensity: 0.12, light });
+  const pages = paintMat({ color: "#FAF4E6", roughness: 0.94, metalness: 0.0, envMapIntensity: 0.08, light });
   const inner = inkMat(INK, THREE.BackSide);
-  const T = 0.025;
+  const T = 0.024;
   const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.06), cover);
   const o = new THREE.Mesh(new THREE.BoxGeometry(0.32 + T * 2, 0.42 + T * 2, 0.06 + T * 2), inner);
   const p = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.39, 0.048), pages);
@@ -196,9 +201,9 @@ export function pager(light: V3): THREE.Object3D {
   if (hit) return hit.clone();
 
   const g = new THREE.Group();
-  const bodyMat = paintMat({ color: "#323A4A", shade: [0.54, 0.56, 0.7], bright: 0.08, rim: 0.16, sheen: 0.4, paint: 1, light });
+  const bodyMat = paintMat({ color: "#323A4A", roughness: 0.58, metalness: 0.2, envMapIntensity: 0.25, light });
   const inner = inkMat(INK, THREE.BackSide);
-  const T = 0.022;
+  const T = 0.02;
 
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.155, 0.068), bodyMat);
   const boxInk = new THREE.Mesh(new THREE.BoxGeometry(0.24 + T * 2, 0.155 + T * 2, 0.068 + T * 2), inner);
@@ -244,10 +249,10 @@ export function suppressedSmg(light: V3): THREE.Object3D {
   if (hit) return hit.clone();
 
   const g = new THREE.Group();
-  const metal = paintMat({ color: "#262832", shade: [0.45, 0.48, 0.62], bright: 0.06, rim: 0.22, sheen: 0.55, paint: 1, light });
-  const gripMat = paintMat({ color: "#191A20", shade: [0.42, 0.44, 0.55], light });
+  const metal = paintMat({ color: "#2C303C", roughness: 0.58, metalness: 0.2, envMapIntensity: 0.25, light });
+  const gripMat = paintMat({ color: "#1B1D24", roughness: 0.72, metalness: 0.1, envMapIntensity: 0.18, light });
   const inner = inkMat(INK, THREE.BackSide);
-  const T = 0.02;
+  const T = 0.019;
 
   const addPart = (geo: THREE.BufferGeometry, geoInk: THREE.BufferGeometry, pos: V3, mat: THREE.Material, rot?: V3) => {
     const m = new THREE.Mesh(geo, mat);

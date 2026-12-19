@@ -7,117 +7,15 @@ export const INK = "#321D26"; // character_sheet.md §3
 export const HAND_INK = "#2E1415"; // character_sheet.md §5
 const FACE_INK = "#2B1820";
 
-const rgb = (h: string) => {
-  const c = parseInt(h.slice(1), 16);
-  return new THREE.Vector3(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255);
-};
-
-const VERT = `
-varying vec3 vN;
-varying vec3 vV;
-varying vec2 vUv;
-varying vec3 vW;
-void main() {
-  vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vW = wp.xyz;
-  vN = normalize(mat3(modelMatrix) * normal);
-  vV = normalize(cameraPosition - wp.xyz);
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-const FRAG = `
-uniform vec3 uColor;
-uniform sampler2D uMap;
-uniform float uUseMap;
-uniform vec3 uShade;
-uniform float uBright;
-uniform float uRim;
-uniform float uSheen;
-uniform float uPaint;
-uniform float uHairGrad;
-uniform vec3 uLight;
-uniform float uSheenBack;
-uniform vec3 uLightColor;
-uniform vec3 uSkyColor;
-uniform vec3 uGroundColor;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform vec3 uPLP[2];
-uniform vec3 uPLC[2];
-uniform float uPLF[2];
-uniform float uPLR[2];
-
-varying vec3 vN;
-varying vec3 vV;
-varying vec2 vUv;
-varying vec3 vW;
-
-void main() {
-  vec3 base = uUseMap > 0.5 ? texture2D(uMap, vUv).rgb : uColor;
-  if (uHairGrad > 0.0) {
-    // Subtle root-to-tip hair depth along vUv.y (1 = root/crown, 0 = feathered tip)
-    float tipT = clamp(1.0 - vUv.y, 0.0, 1.0);
-    float rootShade = mix(0.89, 1.06, smoothstep(0.05, 0.92, tipT));
-    base *= mix(1.0, rootShade, uHairGrad);
-    base += vec3(0.024, 0.018, 0.028) * (tipT * tipT * uHairGrad);
-  }
-  vec3 N = normalize(vN);
-  if (!gl_FrontFacing) N = -N;
-  vec3 L = normalize(uLight);
-  vec3 V = normalize(vV);
-
-  // Brush-stroke wobble on shadow boundary (cartoon-shorts-kit painted shader)
-  float pulse = uPaint * (
-    0.20 * sin(vUv.x * 18.85 + vUv.y * 7.0) * sin(vUv.y * 11.0 + 1.3) +
-    0.09 * sin(vUv.x * 31.42 + 2.0 + vUv.y * 4.0)
-  );
-  float nl = dot(N, L) + pulse;
-  float s = smoothstep(0.35, -0.7, nl);
-  s = max(s, uPaint * 0.78 * smoothstep(-0.02, -0.22, nl));
-  vec3 c = base * mix(vec3(1.0), uShade, s);
-  c += uBright * smoothstep(0.15, 1.0, nl);
-  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-  c += uRim * fres * (0.34 + 0.66 * smoothstep(-0.35, 0.55, nl));
-
-  float h = dot(N, normalize(L + V));
-  float phiU = (vUv.x - 0.5) * 6.2832;
-  float dBk = abs(atan(sin(phiU), cos(phiU)));
-  float xBk = clamp((dBk - 1.51) / 0.45, 0.0, 1.0);
-  float kBk = uSheenBack * (1.0 - (1.0 - xBk) * (1.0 - xBk));
-  if (uPaint > 0.0) {
-    c += uSheen * (1.0 - 0.8 * kBk) * smoothstep(mix(0.84, 0.9, kBk), mix(0.92, 0.99, kBk), h + pulse * 0.3) * (base * 0.55 + 0.2);
-  } else {
-    c += uSheen * pow(max(h, 0.0), 26.0);
-  }
-
-  // Hemisphere sky/ground bounce mix based on surface normal Y
-  vec3 hemi = mix(uGroundColor, uSkyColor, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
-  c *= mix(hemi, uLightColor, smoothstep(-0.15, 0.55, nl));
-  for (int i = 0; i < 2; i++) {
-    if (uPLF[i] > 0.0) {
-      vec3 d = uPLP[i] - vW;
-      float r = length(d);
-      float at = 1.0 - smoothstep(0.0, uPLR[i], r);
-      c += base * uPLC[i] * (uPLF[i] * at * at * smoothstep(-0.25, 0.7, dot(N, d / max(r, 1e-4))));
-    }
-  }
-
-  // Exponential FogExp2 depth blend matching scene atmosphere
-  if (uFogDensity > 0.0) {
-    float fogDist = length(cameraPosition - vW);
-    float fogFactor = 1.0 - exp(-pow(fogDist * uFogDensity, 2.0));
-    c = mix(c, uFogColor, clamp(fogFactor, 0.0, 1.0));
-  }
-
-  gl_FragColor = vec4(c, 1.0);
-}
-`;
-
 export interface PaintOpts {
   color?: string;
   map?: THREE.Texture;
+  roughness?: number;
+  metalness?: number;
+  envMapIntensity?: number;
+  transparent?: boolean;
+  emissive?: string;
+  emissiveIntensity?: number;
   shade?: [number, number, number];
   bright?: number;
   rim?: number;
@@ -125,152 +23,57 @@ export interface PaintOpts {
   sheenBack?: number;
   paint?: number;
   hairGrad?: number;
-  light: [number, number, number];
+  light?: [number, number, number];
   side?: THREE.Side;
 }
 
-export function paintMat(o: PaintOpts): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    vertexShader: VERT,
-    fragmentShader: FRAG,
+export function paintMat(o: PaintOpts): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: o.color ?? "#ffffff",
+    map: o.map ?? null,
+    roughness: o.roughness ?? 0.92,
+    metalness: o.metalness ?? 0.0,
+    envMapIntensity: o.envMapIntensity ?? 0.12,
     side: o.side ?? THREE.FrontSide,
-    uniforms: {
-      uColor: { value: rgb(o.color ?? "#ffffff") },
-      uMap: { value: o.map ?? null },
-      uUseMap: { value: o.map ? 1 : 0 },
-      uShade: { value: new THREE.Vector3(...(o.shade ?? [0.92, 0.89, 0.95])) },
-      uBright: { value: o.bright ?? 0.02 },
-      uRim: { value: o.rim ?? 0.06 },
-      uSheen: { value: o.sheen ?? 0 },
-      uSheenBack: { value: o.sheenBack ?? 0 },
-      uPaint: { value: o.paint ?? 0 },
-      uHairGrad: { value: o.hairGrad ?? 0 },
-      uLight: { value: new THREE.Vector3(...o.light) },
-      uLightColor: { value: new THREE.Vector3(1, 1, 1) },
-      uSkyColor: { value: new THREE.Vector3(0.96, 0.95, 0.98) },
-      uGroundColor: { value: new THREE.Vector3(0.86, 0.8, 0.75) },
-      uFogColor: { value: new THREE.Vector3(0.945, 0.925, 0.89) },
-      uFogDensity: { value: 0 },
-      uPLP: { value: [new THREE.Vector3(), new THREE.Vector3()] },
-      uPLC: { value: [new THREE.Vector3(), new THREE.Vector3()] },
-      uPLF: { value: [0, 0] },
-      uPLR: { value: [1, 1] },
-    },
+    transparent: o.transparent ?? false,
+    fog: true,
+    toneMapped: true,
+    ...(o.emissive
+      ? {
+          emissive: new THREE.Color(o.emissive),
+          emissiveIntensity: o.emissiveIntensity ?? 1,
+        }
+      : {}),
   });
 }
 
-const INK_FRAG = `
-uniform vec3 uColor;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-
-varying vec3 vW;
-
-void main() {
-  vec3 c = uColor;
-  if (uFogDensity > 0.0) {
-    float fogDist = length(cameraPosition - vW);
-    float fogFactor = 1.0 - exp(-pow(fogDist * uFogDensity, 2.0));
-    c = mix(c, uFogColor, clamp(fogFactor, 0.0, 1.0));
-  }
-  gl_FragColor = vec4(c, 1.0);
-}
-`;
-
-const FACE_FRAG = `
-uniform sampler2D uMap;
-uniform vec3 uLight;
-uniform vec3 uLightColor;
-uniform vec3 uAmbient;
-uniform vec3 uSkyColor;
-uniform vec3 uGroundColor;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform vec3 uPLP[2];
-uniform vec3 uPLC[2];
-uniform float uPLF[2];
-uniform float uPLR[2];
-
-varying vec3 vN;
-varying vec2 vUv;
-varying vec3 vW;
-
-void main() {
-  vec4 tex = texture2D(uMap, vUv);
-  if (tex.a < 0.01) discard;
-
-  vec3 N = normalize(vN);
-  if (!gl_FrontFacing) N = -N;
-  vec3 L = normalize(uLight);
-  float nl = dot(N, L);
-
-  vec3 hemi = mix(uGroundColor, uSkyColor, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
-  vec3 ambMix = mix(uAmbient, hemi, 0.55);
-  vec3 lightMul = mix(ambMix, uLightColor, smoothstep(-0.2, 0.55, nl));
-
-  // Subtle minimum brightness floor on neutral eye whites & bright catchlights so faces stay lively in night scenes
-  float neutralWhite = smoothstep(0.76, 0.94, min(tex.r, min(tex.g, tex.b)));
-  float catchLum = smoothstep(0.95, 0.995, dot(tex.rgb, vec3(0.299, 0.587, 0.114)));
-  vec3 eyeFloor = mix(vec3(0.58, 0.60, 0.68), vec3(0.76, 0.78, 0.86), catchLum);
-  vec3 effLight = mix(lightMul, max(lightMul, eyeFloor), clamp(neutralWhite * 0.88 + catchLum * 0.35, 0.0, 1.0));
-  vec3 c = tex.rgb * effLight;
-
-  for (int i = 0; i < 2; i++) {
-    if (uPLF[i] > 0.0) {
-      vec3 d = uPLP[i] - vW;
-      float r = length(d);
-      float at = 1.0 - smoothstep(0.0, uPLR[i], r);
-      c += tex.rgb * uPLC[i] * (uPLF[i] * at * at * smoothstep(-0.25, 0.7, dot(N, d / max(r, 1e-4))));
-    }
-  }
-
-  if (uFogDensity > 0.0) {
-    float fogDist = length(cameraPosition - vW);
-    float fogFactor = 1.0 - exp(-pow(fogDist * uFogDensity, 2.0));
-    c = mix(c, uFogColor, clamp(fogFactor, 0.0, 1.0));
-  }
-
-  gl_FragColor = vec4(c, tex.a);
-}
-`;
-
-export function faceShaderMat(map: THREE.Texture, light: [number, number, number]): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    vertexShader: VERT,
-    fragmentShader: FACE_FRAG,
+export function faceMat(map: THREE.Texture): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    map,
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.05,
     transparent: true,
     depthTest: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    uniforms: {
-      uMap: { value: map },
-      uLight: { value: new THREE.Vector3(...light) },
-      uLightColor: { value: new THREE.Vector3(1, 1, 1) },
-      uAmbient: { value: new THREE.Vector3(0.95, 0.94, 0.97) },
-      uSkyColor: { value: new THREE.Vector3(0.96, 0.95, 0.98) },
-      uGroundColor: { value: new THREE.Vector3(0.86, 0.8, 0.75) },
-      uFogColor: { value: new THREE.Vector3(0.945, 0.925, 0.89) },
-      uFogDensity: { value: 0 },
-      uPLP: { value: [new THREE.Vector3(), new THREE.Vector3()] },
-      uPLC: { value: [new THREE.Vector3(), new THREE.Vector3()] },
-      uPLF: { value: [0, 0] },
-      uPLR: { value: [1, 1] },
-    },
+    fog: true,
+    toneMapped: true,
   });
 }
 
-export const inkMat = (color = INK, side: THREE.Side = THREE.FrontSide) =>
-  new THREE.ShaderMaterial({
-    vertexShader: VERT,
-    fragmentShader: INK_FRAG,
+export function faceShaderMat(map: THREE.Texture, _light?: [number, number, number]): THREE.MeshStandardMaterial {
+  return faceMat(map);
+}
+
+export const inkMat = (color = INK, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial =>
+  new THREE.MeshBasicMaterial({
+    color,
     side,
-    uniforms: {
-      uColor: { value: rgb(color) },
-      uFogColor: { value: new THREE.Vector3(0.945, 0.925, 0.89) },
-      uFogDensity: { value: 0 },
-    },
+    fog: true,
+    toneMapped: true,
   });
 
 const canvas2d = (w: number, h: number) => {
@@ -748,7 +551,7 @@ export function clothesTex(layers: Layer[], len: number): THREE.Texture {
   }
   x.restore();
 
-  return canvasTex(c);
+  return canvasTex(c, true);
 }
 
 /** Soft radial blob for ground contact shadows. */
@@ -1793,7 +1596,7 @@ export function faceTex(face: Face, dx: number, dy: number, comp: number, skin: 
   }
 
   const t = new THREE.CanvasTexture(drawFace(face, dx, dy, comp, skin, mark));
-  // Keep raw sRGB bytes for custom faceShaderMat (matches clothesTex / paintMat pipeline without double gamma)
+  t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   faceTexCache.set(key, t);
   return t;
@@ -1817,38 +1620,6 @@ export interface SiteLight {
   lamps?: Lamp[];
 }
 
-export function applySiteLight(obj: THREE.Object3D, l?: SiteLight) {
-  const col = l?.color ? rgb(l.color) : new THREE.Vector3(1, 1, 1);
-  const amb = l?.ambient ? rgb(l.ambient) : new THREE.Vector3(0.95, 0.94, 0.97);
-  const sky = l?.skyColor ? rgb(l.skyColor) : amb;
-  const ground = l?.groundColor ? rgb(l.groundColor) : amb.clone().multiplyScalar(0.86);
-  const fogCol = l?.fogColor ? rgb(l.fogColor) : new THREE.Vector3(0.945, 0.925, 0.89);
-  const fogDensity = l?.fogDensity ?? 0;
-  const pl = (l?.lamps ?? []).slice(0, 2);
-  obj.traverse((o) => {
-    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
-    const u = m?.uniforms;
-    if (!u) return;
-    if (u.uFogColor) u.uFogColor.value.copy(fogCol);
-    if (u.uFogDensity) u.uFogDensity.value = fogDensity;
-    if (!u.uLightColor) return;
-    u.uLightColor.value.copy(col);
-    if (u.uAmbient) u.uAmbient.value.copy(amb);
-    if (u.uSkyColor) u.uSkyColor.value.copy(sky);
-    if (u.uGroundColor) u.uGroundColor.value.copy(ground);
-    if (l?.lightDir && u.uLight) {
-      u.uLight.value.set(...l.lightDir);
-    }
-    if (u.uPLF && u.uPLP && u.uPLC && u.uPLR) {
-      for (let i = 0; i < 2; i++) {
-        const p = pl[i];
-        u.uPLF.value[i] = p ? p.strength : 0;
-        if (p) {
-          u.uPLP.value[i].set(...p.pos);
-          u.uPLC.value[i].copy(rgb(p.color));
-          u.uPLR.value[i] = p.reach;
-        }
-      }
-    }
-  });
+export function applySiteLight(_obj: THREE.Object3D, _l?: SiteLight) {
+  // Character PBR materials respond natively to Three.js scene lights and scene.fog.
 }

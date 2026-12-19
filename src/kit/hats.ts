@@ -76,8 +76,15 @@ const inflate = (p: P2[], T: number): P2[] =>
     return [Math.max(0, q[0] - ty * T), q[1] + tx * T] as P2;
   });
 
-const painted = (color: string, light: V3, shade: [number, number, number] = [0.72, 0.64, 0.78], sheen = 0.48) =>
-  paintMat({ color, shade, bright: 0.045, rim: 0.11, sheen, paint: 1, light, side: THREE.DoubleSide });
+const painted = (color: string, light: V3, _shade?: [number, number, number], _sheen?: number) =>
+  paintMat({
+    color,
+    roughness: 0.84,
+    metalness: 0.0,
+    envMapIntensity: 0.15,
+    light,
+    side: THREE.DoubleSide,
+  });
 
 export function backness(phi: number): number {
   const d = Math.abs(Math.atan2(Math.sin(phi), Math.cos(phi)));
@@ -238,13 +245,13 @@ function capVisorGeo(extra = 0): THREE.BufferGeometry {
 }
 
 const hatCache = new Map<string, THREE.Object3D>();
-const bandMatCache = new Map<string, THREE.ShaderMaterial>();
+const bandMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
-function getBandMat(color: string, light: V3): THREE.ShaderMaterial {
+function getBandMat(color: string, light: V3): THREE.MeshStandardMaterial {
   const k = `${color}|${light.map((n) => Math.round(n * 20)).join(",")}`;
   let m = bandMatCache.get(k);
   if (!m) {
-    m = painted(color, light, [0.58, 0.62, 0.82], 0.38);
+    m = painted(color, light);
     bandMatCache.set(k, m);
   }
   return m;
@@ -295,11 +302,11 @@ export function makeHat(
     const ink = inkMat(INK);
 
     if (o.t === "cloche") {
-      const mainMat = painted(o.color, light, [0.68, 0.72, 0.88], 0.44);
+      const mainMat = painted(o.color, light);
       const bandMat = getBandMat(o.band, light);
       g.add(
         new THREE.Mesh(lathe(CLOCHE, 56), mainMat),
-        new THREE.Mesh(lathe(inflate(CLOCHE, 0.038), 56), inner)
+        new THREE.Mesh(lathe(inflate(CLOCHE, 0.028), 56), inner)
       );
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.536, 0.552, 0.098, 48, 1, true), bandMat);
       band.position.y = 0.09;
@@ -391,34 +398,28 @@ export function makeHat(
       g.position.set(0, 0.03, 0.02);
       g.rotation.x = -0.14;
     } else if (o.t === "tacticalVisor") {
-      // SERN ROUNDER: Contrasted charcoal ballistic helmet shell + glossy wrap-around visor with ~0.32 rim light
+      // SERN ROUNDER: Contrasted charcoal ballistic helmet + slightly smoother wrap-around visor
       const helmMat = paintMat({
         color: o.color,
-        shade: [0.54, 0.58, 0.72],
-        bright: 0.065,
-        rim: 0.32,
-        sheen: 0.44,
-        paint: 1,
+        roughness: 0.84,
+        metalness: 0.0,
+        envMapIntensity: 0.15,
         light,
         side: THREE.DoubleSide,
       });
       const visorMat = paintMat({
         color: o.visor,
-        shade: [0.42, 0.54, 0.8],
-        bright: 0.09,
-        rim: 0.34,
-        sheen: 0.88,
-        paint: 1,
+        roughness: 0.35,
+        metalness: 0.4,
+        envMapIntensity: 0.25,
         light,
         side: THREE.DoubleSide,
       });
       const accentMat = paintMat({
         color: o.accent ?? "#3E4454",
-        shade: [0.58, 0.62, 0.74],
-        bright: 0.06,
-        rim: 0.32,
-        sheen: 0.38,
-        paint: 1,
+        roughness: 0.84,
+        metalness: 0.0,
+        envMapIntensity: 0.15,
         light,
         side: THREE.DoubleSide,
       });
@@ -435,7 +436,7 @@ export function makeHat(
       ];
       g.add(
         new THREE.Mesh(lathe(helmProfile, 48), helmMat),
-        new THREE.Mesh(lathe(inflate(helmProfile, 0.034), 48), inner)
+        new THREE.Mesh(lathe(inflate(helmProfile, 0.028), 48), inner)
       );
       // Curved dark tactical brow visor ridge above eyes
       const visorGeo = new THREE.CylinderGeometry(0.555, 0.565, 0.15, 36, 1, true, -Math.PI * 0.36, Math.PI * 0.72);
@@ -449,7 +450,7 @@ export function makeHat(
       g.add(visorMesh, rimTrim);
       // Side tactical comm-earcups in contrasted charcoal accent
       const cupGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.075, 16).rotateZ(Math.PI / 2);
-      const cupInkGeo = new THREE.CylinderGeometry(0.132, 0.132, 0.095, 16).rotateZ(Math.PI / 2);
+      const cupInkGeo = new THREE.CylinderGeometry(0.128, 0.128, 0.092, 16).rotateZ(Math.PI / 2);
       for (const sg of [-1, 1]) {
         const cup = new THREE.Mesh(cupGeo, accentMat);
         cup.position.set(sg * 0.545, -0.06, -0.02);
@@ -460,11 +461,11 @@ export function makeHat(
       g.position.y = 0.09;
       g.rotation.x = -0.04;
     } else {
-      const capMat = painted(o.color, light, [0.64, 0.68, 0.62], 0.36);
-      const visorMat = painted(o.visor ?? o.color, light, [0.58, 0.62, 0.56], 0.3);
+      const capMat = painted(o.color, light);
+      const visorMat = painted(o.visor ?? o.color, light);
       g.add(
         new THREE.Mesh(lathe(CAP_CROWN, 48), capMat),
-        new THREE.Mesh(lathe(inflate(CAP_CROWN, 0.038), 48), inner)
+        new THREE.Mesh(lathe(inflate(CAP_CROWN, 0.028), 48), inner)
       );
       const btn = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), visorMat);
       btn.scale.set(1, 0.55, 1);
@@ -525,7 +526,7 @@ const HAIR_R = 0.514;
 const HAIR_RY = 0.48;
 const HAIR_NAPE = 2.86;
 const hairBaseCache = new Map<string, THREE.Object3D>();
-const hairMatCache = new Map<string, THREE.ShaderMaterial>();
+const hairMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
 /** Sculpted 3D tapered hair strand hugging the head surface with a crisp plum ink shell. */
 function taperedStrandGeo(
@@ -1127,20 +1128,16 @@ function okabeNapeLocks(
   return grp;
 }
 
-function getHairMaterial(p: Hair, light: V3): THREE.ShaderMaterial {
+function getHairMaterial(p: Hair, light: V3): THREE.MeshStandardMaterial {
   const shade = p.shade ?? [0.62, 0.64, 0.76];
   const mk = JSON.stringify([p.color, shade, light.map((n) => Math.round(n * 20))]);
   let mat = hairMatCache.get(mk);
   if (!mat) {
     mat = paintMat({
       color: p.color,
-      shade,
-      bright: 0.075,
-      rim: 0.19,
-      sheen: 0.64,
-      sheenBack: 1,
-      paint: 1,
-      hairGrad: 1,
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.15,
       light,
       side: THREE.DoubleSide,
     });
@@ -1185,7 +1182,7 @@ export function makeHair(
     g.add(
       new THREE.Mesh(capGeo(HAIR_R, HAIR_RY, lim, { seg: 128, vol }), mat),
       new THREE.Mesh(
-        capGeo(HAIR_R, HAIR_RY, lim, { seg: 128, vol, extra: 0.038, more: 0.04, low: [1.05, 1.4, 0.01] }),
+        capGeo(HAIR_R, HAIR_RY, lim, { seg: 128, vol, extra: 0.029, more: 0.036, low: [1.05, 1.4, 0.01] }),
         inner
       )
     );
@@ -1213,7 +1210,7 @@ export function makeHair(
     const len = p.length ?? 1.54;
     // Main waist-length silky drape + secondary feathered outer hair layer for rich anime beauty & wave motion
     const gDrape = longDrapeGeo(len, 0, sway, true, 0);
-    const gDrapeInk = longDrapeGeo(len, 0.032, sway, true, 0);
+    const gDrapeInk = longDrapeGeo(len, 0.028, sway, true, 0);
     const gLayer2 = longDrapeGeo(len * 0.72, 0, sway, true, 0.032);
     if (trash) trash.push(gDrape, gDrapeInk, gLayer2);
     out.add(new THREE.Mesh(gDrape, mat), new THREE.Mesh(gDrapeInk, inner), new THREE.Mesh(gLayer2, mat));
@@ -1222,7 +1219,7 @@ export function makeHair(
   } else if (p.style === "bob") {
     const bobLen = p.length ?? 0.56;
     const gBob = longDrapeGeo(bobLen, 0, sway, false, 0);
-    const gBobInk = longDrapeGeo(bobLen, 0.03, sway, false, 0);
+    const gBobInk = longDrapeGeo(bobLen, 0.028, sway, false, 0);
     if (trash) trash.push(gBob, gBobInk);
     out.add(new THREE.Mesh(gBob, mat), new THREE.Mesh(gBobInk, inner));
     // Extra-cute fuller inward-curled bob cheek locks
@@ -1232,7 +1229,7 @@ export function makeHair(
     // Luka Urushibara: straight, glossy black hair cut just past the chin with sleek framing cheek locks
     const len = p.length ?? 0.68;
     const gLuka = longDrapeGeo(len, 0, sway, true, 0);
-    const gLukaInk = longDrapeGeo(len, 0.03, sway, true, 0);
+    const gLukaInk = longDrapeGeo(len, 0.028, sway, true, 0);
     if (trash) trash.push(gLuka, gLukaInk);
     out.add(new THREE.Mesh(gLuka, mat), new THREE.Mesh(gLukaInk, inner));
     out.add(sideLockMesh(-1, 0.56, 0.07, 0.068, mat, inner, sway, trash));
@@ -1241,7 +1238,7 @@ export function makeHair(
     // Moeka Kiryu: shoulder-length slightly messy reddish-brown hair with layered uneven strands
     const len = p.length ?? 0.86;
     const gMoeka = longDrapeGeo(len, 0, sway, true, 0);
-    const gMoekaInk = longDrapeGeo(len, 0.032, sway, true, 0);
+    const gMoekaInk = longDrapeGeo(len, 0.028, sway, true, 0);
     if (trash) trash.push(gMoeka, gMoekaInk);
     out.add(new THREE.Mesh(gMoeka, mat), new THREE.Mesh(gMoekaInk, inner));
     out.add(sideLockMesh(-1, 0.66, 0.02, 0.066, mat, inner, sway, trash));
@@ -1254,7 +1251,7 @@ export function makeHair(
 
     // Soft short back nape hair beneath twin-tails
     const gNape = longDrapeGeo(0.36, 0, sway, false, 0);
-    const gNapeInk = longDrapeGeo(0.36, 0.028, sway, false, 0);
+    const gNapeInk = longDrapeGeo(0.36, 0.026, sway, false, 0);
     if (trash) trash.push(gNape, gNapeInk);
     out.add(new THREE.Mesh(gNape, mat), new THREE.Mesh(gNapeInk, inner));
     out.add(sideLockMesh(-1, 0.45, 0.06, 0.056, mat, inner, sway, trash));
@@ -1284,7 +1281,7 @@ export function makeHair(
         pts.push(new THREE.Vector3(x, y, z));
       }
       const gMain = taperedStrandGeo(pts, 0.078, 0.155, 0.024, 0.86, 0);
-      const gInk = taperedStrandGeo(pts, 0.078, 0.155, 0.024, 0.86, 0.026);
+      const gInk = taperedStrandGeo(pts, 0.078, 0.155, 0.024, 0.86, 0.022);
       if (trash) trash.push(gMain, gInk);
       out.add(new THREE.Mesh(gMain, mat), new THREE.Mesh(gInk, inner));
     }

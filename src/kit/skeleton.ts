@@ -2,6 +2,7 @@
 // Pure function of the pose: no state between frames. Unit: D = head width = 1.
 import * as THREE from "three";
 import type { ChainSway } from "./clothPhysics";
+import type { HandPoseKind } from "./hands";
 
 export type V3 = [number, number, number];
 
@@ -108,6 +109,8 @@ export interface Pose3 {
   footL: Foot;
   handR: V3;
   handL: V3;
+  handPoseR?: HandPoseKind;
+  handPoseL?: HandPoseKind;
   coat?: number;
   /** Real-time 2-tier coupled pendulum chain for realistic hair, coat, skirt & ribbon swing. */
   clothSway?: ChainSway;
@@ -143,8 +146,8 @@ export const DIM = {
   stroke: 0.031,
   hand: 0.08,
   foot: 0.22,
-  inkHead: 0.055,
-  inkTorso: 0.045,
+  inkHead: 0.032,
+  inkTorso: 0.03,
   shoulderS: 0.97,
   shoulderX: 0.235,
   hipS: 0.07,

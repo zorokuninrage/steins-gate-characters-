@@ -8,14 +8,22 @@ import {
   parabolicBounce,
   walkCycle,
 } from "./motion";
-import { solvePose, type Pose3 } from "./skeleton";
+import { DIM, solvePose, type Pose3 } from "./skeleton";
 import {
   applySoftFloorDrape,
   averageSeamNormals,
+  buildCharacter,
   computeForearmPropQuaternion,
 } from "./build";
-import { faceTexCacheKey } from "./paint";
-import { CAST_BY_ID } from "../cast/steinsGateCast";
+import { faceMat, faceTexCacheKey, inkMat, paintMat } from "./paint";
+import {
+  computeGlovedHandPlacement,
+  getGlovedHandGeoPack,
+  inferHandPose,
+  resolveGloveStyle,
+  type HandPoseKind,
+} from "./hands";
+import { CAST_BY_ID, CAST_LIST } from "../cast/steinsGateCast";
 
 function makeBasePose(handRY: number, handLY: number): Pose3 {
   return {
@@ -211,4 +219,205 @@ test("SERN Rounder contrast/rimLight and Faris/Luka outlined #EAE5DC sock legs a
   assert.equal(CAST_BY_ID.luka.style.legColor, "#EAE5DC");
   assert.equal(CAST_BY_ID.luka.style.legOutline, true);
 });
+
+test("matte PBR materials, world-ready ink shells, and character shadow flags match spec", () => {
+  const stdMat = paintMat({ color: "#FFFFFF" });
+  assert.ok(stdMat instanceof THREE.MeshStandardMaterial);
+  assert.equal(stdMat.roughness, 0.92);
+  assert.equal(stdMat.metalness, 0.0);
+  assert.equal(stdMat.envMapIntensity, 0.12);
+  assert.equal(stdMat.fog, true);
+  assert.equal(stdMat.toneMapped, true);
+
+  const dummyTex = new THREE.Texture();
+  const fMat = faceMat(dummyTex);
+  assert.ok(fMat instanceof THREE.MeshStandardMaterial);
+  assert.equal(fMat.roughness, 0.96);
+  assert.equal(fMat.metalness, 0.0);
+  assert.equal(fMat.envMapIntensity, 0.05);
+  assert.equal(fMat.transparent, true);
+  assert.equal(fMat.depthWrite, false);
+  assert.equal(fMat.polygonOffset, true);
+  assert.equal(fMat.polygonOffsetFactor, -2);
+
+  const outline = inkMat("#321D26", THREE.BackSide);
+  assert.ok(outline instanceof THREE.MeshBasicMaterial);
+  assert.equal(outline.fog, true);
+  assert.equal(outline.toneMapped, true);
+  assert.equal(outline.side, THREE.BackSide);
+
+  assert.ok(DIM.inkHead >= 0.028 && DIM.inkHead <= 0.034);
+  assert.ok(DIM.inkTorso >= 0.028 && DIM.inkTorso <= 0.034);
+
+  // Stub minimal 2D canvas so buildCharacter can construct full character rigs in Node
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const noop = () => {};
+  const fakeGrad = () => ({ addColorStop: noop });
+  const fakeCtx = new Proxy(
+    {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "round",
+      lineJoin: "round",
+      globalAlpha: 1,
+      font: "",
+      textAlign: "left",
+      textBaseline: "alphabetic",
+      createLinearGradient: fakeGrad,
+      createRadialGradient: fakeGrad,
+    },
+    {
+      get(target, prop) {
+        if (prop in target) return (target as Record<string | symbol, unknown>)[prop];
+        return noop;
+      },
+    }
+  );
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({
+      width: 256,
+      height: 256,
+      getContext: () => fakeCtx,
+    }),
+  };
+
+  try {
+    for (const id of ["okabe", "faris", "rounder"] as const) {
+      const member = CAST_BY_ID[id];
+      const pose = makeBasePose(1.3, 1.3);
+      pose.heldProp = { hand: "R", kind: id === "rounder" ? "suppressedSmg" : "flipPhone" };
+      const grp = buildCharacter(pose, member.style, {
+        cam: [0, 1.6, 5],
+        light: [0.46, 0.84, 0.56],
+      });
+
+      let stdCount = 0;
+      let outlineCount = 0;
+      let faceCount = 0;
+      grp.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mat = mesh.material as THREE.Material;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          stdCount++;
+          assert.equal(mat.fog, true);
+          assert.equal(mat.emissiveIntensity === 0 || mat.emissive.getHex() === 0, true, `${id} solid mesh must not glow`);
+          if (mat.map && mat.map.image) {
+            assert.equal(mat.map.colorSpace, THREE.SRGBColorSpace, `${id} canvas map must use SRGBColorSpace`);
+          }
+          if (mat.transparent && mat.depthWrite === false && mat.polygonOffset) {
+            faceCount++;
+            assert.equal(mesh.castShadow, false);
+            assert.equal(mesh.receiveShadow, true);
+          } else {
+            assert.equal(mesh.receiveShadow, true, `${id} solid PBR mesh must receiveShadow`);
+          }
+        } else if (mat instanceof THREE.MeshBasicMaterial && mat.side === THREE.BackSide) {
+          outlineCount++;
+          assert.equal(mesh.castShadow, false, "ink shell must not cast shadow");
+          assert.equal(mesh.receiveShadow, false, "ink shell must not receive shadow");
+          assert.equal(mat.fog, true);
+          assert.equal(mat.toneMapped, true);
+        }
+      });
+
+      assert.ok(stdCount >= 10, `${id} expected >= 10 PBR meshes, got ${stdCount}`);
+      assert.ok(outlineCount >= 4, `${id} expected >= 4 ink shells, got ${outlineCount}`);
+      assert.equal(faceCount, 1, `${id} expected 1 lit matte face mesh`);
+    }
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  }
+});
+
+test("all 9 cast members wear outfit-matched gloves and inferGlove fallback avoids skin tones", () => {
+  for (const m of CAST_LIST) {
+    assert.ok(m.style.glove, `${m.id} must have an explicit outfit-matched glove config`);
+    const resolved = resolveGloveStyle(m.style);
+    assert.equal(resolved.color, m.style.glove!.color);
+    assert.equal(resolved.cuffColor, m.style.glove!.cuffColor);
+    assert.notEqual(resolved.color.toLowerCase(), m.style.skin.toLowerCase(), `${m.id} glove should match outfit, not bare skin`);
+  }
+
+  const inferredCoat = resolveGloveStyle({
+    clothes: [{ t: "plain", color: "#FFFFFF" }],
+    coatTail: { color: "#C9A67F", lining: "#9E7C5A" },
+  });
+  assert.equal(inferredCoat.color, "#C9A67F");
+  assert.equal(inferredCoat.cuffColor, "#9E7C5A");
+});
+
+test("5-finger gloved hand geometry packs are finite, distinct per pose, and mirrored cleanly", () => {
+  const poses: HandPoseKind[] = ["open", "relaxed", "grip", "point", "paw"];
+  let pointMaxZ = 0;
+  let gripMaxZ = 0;
+
+  for (const pose of poses) {
+    for (const side of [1, -1] as const) {
+      const pack = getGlovedHandGeoPack(side, pose);
+      for (const geo of [pack.body, pack.bodyInk, pack.cuff, pack.cuffInk, pack.trim, pack.trimInk]) {
+        const pos = geo.attributes.position as THREE.BufferAttribute;
+        assert.ok(pos.count > 20, `expected sculpted geometry for ${side}:${pose}`);
+        for (let i = 0; i < pos.count; i++) {
+          assert.ok(
+            Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)),
+            `non-finite vertex in ${side}:${pose}`
+          );
+        }
+        geo.computeBoundingBox();
+        if (geo === pack.body && side === 1 && geo.boundingBox) {
+          if (pose === "point") pointMaxZ = geo.boundingBox.max.z;
+          if (pose === "grip") gripMaxZ = geo.boundingBox.max.z;
+        }
+      }
+    }
+  }
+
+  assert.ok(pointMaxZ > gripMaxZ + 0.02, `expected pointing index finger (${pointMaxZ}) to extend past grip curl (${gripMaxZ})`);
+});
+
+test("computeGlovedHandPlacement produces unit quaternions across free arms and held props", () => {
+  const shoulder = new THREE.Vector3(-0.25, 1.9, 0);
+  const elbow = new THREE.Vector3(-0.42, 1.55, 0.12);
+  const hand = new THREE.Vector3(-0.48, 1.38, 0.35);
+  const front = new THREE.Vector3(0, 0, 1);
+  const right = new THREE.Vector3(-1, 0, 0);
+
+  const freePlace = computeGlovedHandPlacement({
+    sideSign: 1,
+    shoulder,
+    elbow,
+    hand,
+    front,
+    right,
+    handScale: 1,
+    handPose: "open",
+  });
+  assert.ok(Math.abs(freePlace.quaternion.length() - 1) < 1e-5);
+  assert.equal(freePlace.position.distanceTo(hand), 0);
+
+  const propQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.2, 1.5, -0.2));
+  for (const kind of ["flipPhone", "glowPhone", "pager", "suppressedSmg"] as const) {
+    const place = computeGlovedHandPlacement({
+      sideSign: 1,
+      shoulder,
+      elbow,
+      hand,
+      front,
+      right,
+      handScale: 1,
+      handPose: inferHandPose({ side: "R", holdingProp: true, nearPropHand: false }),
+      heldPropKind: kind,
+      heldPropQuat: propQuat,
+    });
+    assert.ok(Math.abs(place.quaternion.length() - 1) < 1e-5, `prop placement ${kind} must be unit quaternion`);
+    assert.ok(place.position.distanceTo(hand) > 0.01 && place.position.distanceTo(hand) < 0.06);
+  }
+});
+
 
